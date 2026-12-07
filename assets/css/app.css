@@ -1,0 +1,144 @@
+/* app.css
+   Prototype layout: three view panes with floating glass panels on desktop; two views, an icon dock and
+   one bottom sheet at a time on mobile. Components (buttons, panels, sheets...) live in components.css.
+
+   The mobile breakpoint is --bp-mobile / --bp-landscape-height in tokens.json. Media queries can't read
+   custom properties, so the two @media blocks below repeat 768px and 500px; main.js reads the tokens. */
+
+html, body { height: 100%; overflow: hidden; }
+
+/* ---------- page loader ---------- */
+#page-loader { position: fixed; inset: 0; z-index: var(--z-loader); }
+
+/* ---------- view panes ---------- */
+#app { position: relative; width: 100vw; height: 100vh; background: var(--color-bg); }
+#grid { position: absolute; inset: 0; display: grid; grid-template-columns: 60% 40%; grid-template-rows: 42% 58%; gap: var(--space-2); }
+.pane { position: relative; overflow: hidden; background: var(--color-bg); border: var(--size-border) solid var(--color-pane-border); }
+#paneMain { grid-column: 1; grid-row: 1; }
+#paneTrack { grid-column: 2; grid-row: 1; }
+#paneOverview { grid-column: 1 / 3; grid-row: 2; }
+#canvas-container, #overview-container { position: absolute; inset: 0; }
+#groundTrackCanvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+
+/* Pane labels sit where the floating panels never cover them:
+   top-left pane -> bottom-right, top-right pane -> bottom-left, bottom pane -> top-center. */
+.pane .pane-label { position: absolute; z-index: var(--z-pane-label); }
+#paneMain .pane-label { bottom: var(--space-10); right: var(--space-12); }
+#paneTrack .pane-label { bottom: var(--space-10); left: var(--space-12); }
+#paneOverview .pane-label { top: var(--space-10); left: 50%; transform: translateX(-50%); }
+
+/* ---------- floating panels ---------- */
+#panelElements, #panelSim, #panelTelemetry { position: absolute; z-index: var(--z-panel); max-height: calc(100vh - var(--space-48)); }
+/* the elements panel stops above the simulation panel and scrolls inside, so the two never overlap */
+#panelElements {
+  top: var(--space-24); left: var(--space-24); width: var(--size-panel-wide); max-width: 88vw; padding: var(--space-16) var(--space-4) var(--space-16) var(--space-18);
+  display: flex; flex-direction: column; max-height: calc(100vh - var(--size-panel-clearance));
+}
+#panelSim { bottom: var(--space-24); left: var(--space-24); width: var(--size-panel); max-width: 70vw; overflow-y: auto; }
+#panelTelemetry { bottom: var(--space-24); right: var(--space-24); width: var(--size-panel); max-width: 70vw; overflow-y: auto; }
+.panel-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding-right: var(--space-10); }
+.panel-scroll::-webkit-scrollbar { width: var(--size-scrollbar); }
+.panel-scroll::-webkit-scrollbar-thumb { background: var(--color-line); border-radius: var(--radius-3); }
+
+/* ---------- overlays ---------- */
+#banner { position: absolute; top: var(--space-24); right: var(--space-24); z-index: var(--z-overlay); }
+#hud { position: absolute; bottom: var(--space-24); left: 50%; transform: translateX(-50%); z-index: var(--z-overlay); }
+.hud-touch { display: none; }
+#dock { display: none; }
+
+/* =====================================================================
+   MOBILE: keep both queries in sync with --bp-mobile (768px) and
+   --bp-landscape-height (500px) in tokens/tokens.json.
+   main.js adds .sheet to each panel and .sheet-head to each header here.
+   ===================================================================== */
+@media (max-width: 768px), (pointer: coarse) and (max-height: 500px) {
+  #app { width: 100%; height: 100vh; height: 100dvh; }
+
+  /* two views: ground track (2:1, top) + 3D view (fills the rest). The overview pane is dropped. */
+  #grid {
+    inset: 0 0 calc(var(--size-dock) + env(safe-area-inset-bottom)) 0; padding-top: env(safe-area-inset-top);
+    grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr);
+  }
+  #paneMain { display: none; }
+  #paneTrack { grid-column: 1; grid-row: 1; aspect-ratio: 2 / 1; }
+  #paneOverview { grid-column: 1; grid-row: 2; }
+  #paneTrack .pane-label, #paneOverview .pane-label {
+    top: var(--space-8); left: var(--space-8); bottom: auto; right: auto; transform: none;
+    padding: var(--space-3) var(--space-10); font-size: var(--fs-10);
+  }
+  #canvas-container { touch-action: none; }
+
+  /* dock */
+  #dock {
+    display: flex; gap: var(--space-2); position: fixed; left: 0; right: 0; bottom: 0; z-index: var(--z-dock);
+    height: calc(var(--size-dock) + env(safe-area-inset-bottom));
+    padding: var(--space-6) calc(var(--space-6) + env(safe-area-inset-right)) calc(var(--space-6) + env(safe-area-inset-bottom)) calc(var(--space-6) + env(safe-area-inset-left));
+    background: var(--color-glass-solid); border-top: var(--size-border) solid var(--color-line);
+    backdrop-filter: var(--blur-panel); -webkit-backdrop-filter: var(--blur-panel);
+  }
+
+  /* every container collapses; the dock opens one at a time as a bottom sheet */
+  #panelElements, #panelSim, #panelTelemetry {
+    display: none; position: fixed; top: auto; left: 0; right: 0; bottom: calc(var(--size-dock) + env(safe-area-inset-bottom));
+    width: auto; max-width: none; max-height: var(--size-sheet-max); overflow-y: auto; overscroll-behavior: contain;
+    padding: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left);
+  }
+  #app[data-sheet="presets"] #panelElements,
+  #app[data-sheet="elements"] #panelElements,
+  #app[data-sheet="how"] #panelElements,
+  #app[data-sheet="sim"] #panelSim,
+  #app[data-sheet="telemetry"] #panelTelemetry { display: block; animation: sheet-in var(--motion-sheet) var(--motion-ease); }
+
+  #panelElements .panel-scroll { height: auto; overflow: visible; padding: 0; }
+  #panelElements .panel-heading { display: none; }
+  #panelElements .section { display: none; border-top: none; padding: 0; }
+  #app[data-sheet="presets"] #secPresets,
+  #app[data-sheet="elements"] #secElements,
+  #app[data-sheet="how"] #secHow { display: block; }
+  #panelElements .panel-footer { display: none; }
+  #app[data-sheet="how"] #panelElements .panel-footer { display: block; margin: 0; padding: 0 var(--space-20) var(--space-20); }
+  .section .body, .panel-body { padding: var(--space-14) var(--space-20) var(--space-20); }
+
+  /* touch sizing */
+  .btn { min-height: var(--size-touch-target); font-size: var(--fs-13); }
+  .preset-grid { gap: var(--space-8); }
+  .preset-grid .btn { font-size: var(--fs-12); }
+  .ctrl { margin-bottom: var(--space-12); }
+  .ctrl label { font-size: var(--fs-13); }
+  input[type=range] { height: var(--space-28); margin: 0; }
+  .info { width: var(--size-info-touch); height: var(--size-info-touch); font-size: var(--fs-10); }
+  .toggles label { min-height: var(--size-touch-target); margin: 0; font-size: var(--fs-13); }
+  .toggles input { width: var(--size-info-touch); height: var(--size-info-touch); }
+  .tele-row { font-size: var(--fs-13); padding: var(--space-8) 0; }
+  .section-text { font-size: var(--fs-13); line-height: var(--lh-1-6); }
+
+  /* overlays: banner sits just under the ground track, HUD just above the dock */
+  #banner { top: calc(env(safe-area-inset-top) + 50vw + var(--space-48)); left: var(--space-12); right: var(--space-12); max-width: none; text-align: center; }
+  #hud { bottom: calc(var(--size-dock) + env(safe-area-inset-bottom) + var(--space-12)); white-space: nowrap; transition: opacity var(--motion-base); }
+  .hud-pointer { display: none; }
+  .hud-touch { display: inline; }
+  #app[data-sheet] #hud { opacity: 0; pointer-events: none; }
+}
+
+/* phones in landscape: views side by side, dock becomes a vertical rail on the right */
+@media (pointer: coarse) and (max-height: 500px) and (orientation: landscape) {
+  #grid {
+    inset: 0 calc(var(--size-dock) + env(safe-area-inset-right)) 0 0; padding: env(safe-area-inset-top) 0 0 env(safe-area-inset-left);
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); grid-template-rows: minmax(0, 1fr);
+  }
+  #paneTrack { aspect-ratio: auto; }
+  #paneOverview { grid-column: 2; grid-row: 1; }
+  #dock {
+    flex-direction: column; top: 0; left: auto; width: calc(var(--size-dock) + env(safe-area-inset-right)); height: auto;
+    padding: var(--space-6) calc(var(--space-6) + env(safe-area-inset-right)) var(--space-6) var(--space-6);
+    border-top: none; border-left: var(--size-border) solid var(--color-line);
+  }
+  .dock-label { display: none; }
+  #panelElements, #panelSim, #panelTelemetry {
+    left: auto; top: var(--space-8); bottom: var(--space-8); right: calc(var(--size-dock) + env(safe-area-inset-right));
+    width: var(--size-sheet-landscape); max-height: none; border-bottom: var(--size-border) solid var(--color-line);
+    border-radius: var(--radius-24) 0 0 var(--radius-24); padding-right: 0;
+  }
+  #banner { top: var(--space-12); left: auto; right: calc(var(--size-dock) + var(--space-12)); max-width: var(--size-banner-landscape); }
+  #hud { bottom: var(--space-12); }
+}

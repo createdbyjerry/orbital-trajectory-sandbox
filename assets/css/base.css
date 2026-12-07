@@ -1,0 +1,30 @@
+/* base.css
+   Reset, page defaults and type. Shared by every page.
+   Every value comes from tokens.css (generated from tokens/tokens.json). */
+
+:root {
+  color-scheme: dark;
+  font-family: var(--font-base);
+  color: var(--color-text);
+  background: var(--color-bg);
+}
+/* Mission-control instrument overlays: dark only, by design. One accent (red), reserved for live and critical data. */
+
+*, *::before, *::after { box-sizing: border-box; }
+html, body { margin: 0; background: var(--color-bg); }
+button, input { font: inherit; color: inherit; }
+button { cursor: pointer; }
+a { color: inherit; }
+canvas { display: block; }
+[hidden] { display: none !important; }
+:focus-visible { outline: var(--size-border-strong) solid var(--color-white); outline-offset: var(--space-2); }
+
+.sr-only {
+  position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
+  overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0;
+}
+
+/* Motion tokens drop to 0s under reduced motion (see tokens.json "media"); this also stops keyframe animations. */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; scroll-behavior: auto !important; }
+}

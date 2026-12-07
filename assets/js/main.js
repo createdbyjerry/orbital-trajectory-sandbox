@@ -1,27 +1,38 @@
 /**
- * Orbital Trajectory Sandbox — main simulation.
- * Requires three.js r128 (loaded as a global before this file).
+ * Orbital Trajectory Sandbox: prototype entry.
+ * Three.js 0.187.0 comes from the importmap in index.html. Scene colors, light levels and the mobile
+ * breakpoint are read from tokens.css (generated from tokens/tokens.json), never written here.
  */
-(function(){
-"use strict";
+import * as THREE from "three";
+import { startLoader } from "./loader.js";
 
-/* ---------- design tokens (read from tokens.css so JSON stays the source of truth) ---------- */
+startLoader();
+
+/* ---------- design tokens (read from tokens.css so tokens.json stays the source of truth) ---------- */
 const rootStyle = getComputedStyle(document.documentElement);
 const token = (name, fallback) => (rootStyle.getPropertyValue(name).trim() || fallback);
-const COLOR_ACCENT = token('--color-accent', '#ff4d4d');
-const COLOR_WHITE  = token('--color-white',  '#ffffff');
+const tokenNumber = (name, fallback) => { const n = parseFloat(token(name, "")); return Number.isFinite(n) ? n : fallback; };
+const SCENE_BG     = token('--scene-bg', '#000000');
+const SCENE_STAR   = token('--scene-star', '#ffffff');
+const SCENE_LINE   = token('--scene-line', '#ffffff');
+const SCENE_ACCENT = token('--scene-accent', '#ff4d4d');
+const SCENE_LIGHT  = token('--scene-light', '#ffffff');
+const SCENE_HALO   = token('--scene-track-halo', 'rgba(255, 255, 255, 0.9)');
 
-/* ---------- responsive mode (same breakpoints as the mobile block in main.css) ---------- */
-const BP_MOBILE    = token('--breakpoint-mobile', '768px');
-const BP_LANDSCAPE = token('--breakpoint-landscape-height', '500px');
+/* ---------- motion preference: no idle Earth spin or Moon drift when reduced motion is requested ---------- */
+const reducedMotionMQ = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+/* ---------- responsive mode (same breakpoints as the mobile block in app.css) ---------- */
+const BP_MOBILE    = token('--bp-mobile', '768px');
+const BP_LANDSCAPE = token('--bp-landscape-height', '500px');
 const mobileMQ = window.matchMedia('(max-width:'+BP_MOBILE+'), (pointer:coarse) and (max-height:'+BP_LANDSCAPE+')');
 const isMobile = () => mobileMQ.matches;
 
 /* ---------- textures ---------- */
 // Relative to index.html, served from the repo by GitHub Pages (same origin, no CORS issues).
 // If either image fails to load, the procedural textures below are used instead.
-const EARTH_TEXTURE_URL = 'assets/img/earth-texture.png';
-const MOON_TEXTURE_URL  = 'assets/img/moon-texture.png';
+const EARTH_TEXTURE_URL = 'assets/images/earth-texture.webp';
+const MOON_TEXTURE_URL  = 'assets/images/moon-texture.webp';
 
 /* ---------- constants ---------- */
 const MU = 398600.4418;      // km^3/s^2
@@ -35,11 +46,17 @@ const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(50, 1, 0.01, 5000);
 const renderer = new THREE.WebGLRenderer({antialias:true});
 renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.setClearColor(SCENE_BG);
+renderer.domElement.setAttribute('aria-label', '3D view of the Earth and the spacecraft trajectory');
+renderer.domElement.setAttribute('role', 'img');
 container.appendChild(renderer.domElement);
 
 const camera2 = new THREE.PerspectiveCamera(55, 1, 0.01, 5000);
 const renderer2 = new THREE.WebGLRenderer({antialias:true});
 renderer2.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer2.setClearColor(SCENE_BG);
+renderer2.domElement.setAttribute('aria-label', 'Earth-locked overview of the orbit');
+renderer2.domElement.setAttribute('role', 'img');
 overviewContainer.appendChild(renderer2.domElement);
 
 function sizeRenderer(rnd, cam, el){
@@ -53,8 +70,9 @@ function sizeAll(){
   if(overviewVisible()) sizeRenderer(renderer2, camera2, overviewContainer);
 }
 
-scene.add(new THREE.AmbientLight(0xffffff, 0.55));
-const sun = new THREE.DirectionalLight(0xffffff, 0.9);
+// Intensities are physically based since three r155 (about π × the old r128 values)
+scene.add(new THREE.AmbientLight(SCENE_LIGHT, tokenNumber('--scene-ambient-intensity', 1.73)));
+const sun = new THREE.DirectionalLight(SCENE_LIGHT, tokenNumber('--scene-sun-intensity', 2.83));
 sun.position.set(8,4,6);
 scene.add(sun);
 
@@ -69,10 +87,26 @@ scene.add(sun);
   }
   const g=new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(pos,3));
-  scene.add(new THREE.Points(g, new THREE.PointsMaterial({color:COLOR_WHITE,size:0.5,sizeAttenuation:true,transparent:true,opacity:0.75})));
+  scene.add(new THREE.Points(g, new THREE.PointsMaterial({color:SCENE_STAR,size:0.5,sizeAttenuation:true,transparent:true,opacity:0.75})));
 })();
 
-// earth — grayscale relief texture, grouped so its self-rotation carries the grid,
+// Lines whose point count changes reuse one fixed-size buffer and draw only the used part.
+// (BufferGeometry.setFromPoints can't grow an existing buffer in current three.js.)
+function preallocatedLine(maxPoints){
+  const g=new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(maxPoints*3),3));
+  g.setDrawRange(0,0);
+  return g;
+}
+function writeLine(geo, pts){
+  const attr=geo.attributes.position, n=Math.min(pts.length, attr.count);
+  for(let i=0;i<n;i++) attr.setXYZ(i, pts[i].x, pts[i].y, pts[i].z);
+  attr.needsUpdate=true;
+  geo.setDrawRange(0,n);
+  geo.computeBoundingSphere();
+}
+
+// earth: grayscale relief texture, grouped so its self-rotation carries the grid,
 // ring, ground marker and the earth-locked overview camera along with it
 const earthGroup = new THREE.Group();
 scene.add(earthGroup);
@@ -81,12 +115,12 @@ const earth = new THREE.Mesh(
   new THREE.MeshPhongMaterial({map:buildEarthTexture(), shininess:4})
 );
 earthGroup.add(earth);
-earthGroup.add(new THREE.Mesh(new THREE.SphereGeometry(2.05,48,48), new THREE.MeshBasicMaterial({color:COLOR_WHITE, transparent:true, opacity:0.04})));
+earthGroup.add(new THREE.Mesh(new THREE.SphereGeometry(2.05,48,48), new THREE.MeshBasicMaterial({color:SCENE_LINE, transparent:true, opacity:0.04})));
 // equatorial ring
 (function(){
   const pts=[]; for(let i=0;i<=64;i++){const a=i/64*Math.PI*2; pts.push(new THREE.Vector3(Math.cos(a)*2.15,0,Math.sin(a)*2.15));}
   const g=new THREE.BufferGeometry().setFromPoints(pts);
-  const ring=new THREE.LineLoop(g, new THREE.LineDashedMaterial({color:COLOR_WHITE, dashSize:0.08, gapSize:0.06, transparent:true, opacity:0.35}));
+  const ring=new THREE.LineLoop(g, new THREE.LineDashedMaterial({color:SCENE_LINE, dashSize:0.08, gapSize:0.06, transparent:true, opacity:0.35}));
   ring.computeLineDistances();
   earthGroup.add(ring);
 })();
@@ -98,13 +132,13 @@ function latLonToLocal(latDeg,lonDeg,r){
   const lat=latDeg*Math.PI/180, lon=lonDeg*Math.PI/180;
   return new THREE.Vector3(r*Math.cos(lat)*Math.cos(lon), r*Math.sin(lat), -r*Math.cos(lat)*Math.sin(lon));
 }
-const groundDot = new THREE.Mesh(new THREE.SphereGeometry(0.035,10,10), new THREE.MeshBasicMaterial({color:COLOR_ACCENT}));
+const groundDot = new THREE.Mesh(new THREE.SphereGeometry(0.035,10,10), new THREE.MeshBasicMaterial({color:SCENE_ACCENT}));
 earthGroup.add(groundDot);
 const MAX_GTRAIL=2500;
-const gtrailGeo=new THREE.BufferGeometry();
-const groundTrail=new THREE.Line(gtrailGeo, new THREE.LineBasicMaterial({color:COLOR_ACCENT}));
+const gtrailGeo=preallocatedLine(MAX_GTRAIL);
+const groundTrail=new THREE.Line(gtrailGeo, new THREE.LineBasicMaterial({color:SCENE_ACCENT}));
 earthGroup.add(groundTrail);
-let gtrailPts=[]; // sliding window, rebuilt each push so the trace never freezes
+let gtrailPts=[]; // sliding window, rewritten into the buffer each push so the trace never freezes
 
 // decorative moon (visual only, no gravity yet — hints at future multi-body slingshots)
 const moonOrbitR = 14;
@@ -117,16 +151,18 @@ const earthImg=new Image();
 earthImg.crossOrigin='anonymous';
 earthImg.onload=()=>{
   earthImgLoaded=true;
-  const tex=new THREE.Texture(earthImg); tex.needsUpdate=true;
+  const tex=new THREE.Texture(earthImg); tex.colorSpace=THREE.SRGBColorSpace; tex.needsUpdate=true;
   earth.material.map=tex; earth.material.needsUpdate=true;
 };
+earthImg.onerror=()=>console.error('Earth texture failed to load, using the procedural fallback:', EARTH_TEXTURE_URL);
 earthImg.src=EARTH_TEXTURE_URL;
 const moonImg=new Image();
 moonImg.crossOrigin='anonymous';
 moonImg.onload=()=>{
-  const tex=new THREE.Texture(moonImg); tex.needsUpdate=true;
+  const tex=new THREE.Texture(moonImg); tex.colorSpace=THREE.SRGBColorSpace; tex.needsUpdate=true;
   moon.material.map=tex; moon.material.needsUpdate=true;
 };
+moonImg.onerror=()=>console.error('Moon texture failed to load, using the procedural fallback:', MOON_TEXTURE_URL);
 moonImg.src=MOON_TEXTURE_URL;
 
 /* ---------- camera controls (custom orbit) ---------- */
@@ -226,8 +262,9 @@ function pathPoints(el, segments){
 }
 
 /* ---------- flight objects ---------- */
-const orbitLineGeo = new THREE.BufferGeometry();
-const orbitLine = new THREE.Line(orbitLineGeo, new THREE.LineDashedMaterial({color:COLOR_WHITE, dashSize:0.14, gapSize:0.09, transparent:true, opacity:0.85}));
+const ORBIT_SEGMENTS=180;
+const orbitLineGeo = preallocatedLine(ORBIT_SEGMENTS+1);
+const orbitLine = new THREE.Line(orbitLineGeo, new THREE.LineDashedMaterial({color:SCENE_LINE, dashSize:0.14, gapSize:0.09, transparent:true, opacity:0.85}));
 scene.add(orbitLine);
 
 const MAX_TRAIL=4000;
@@ -235,16 +272,17 @@ const trailPositions = new Float32Array(MAX_TRAIL*3);
 const trailGeo = new THREE.BufferGeometry();
 trailGeo.setAttribute('position', new THREE.BufferAttribute(trailPositions,3));
 trailGeo.setDrawRange(0,0);
-const trailLine = new THREE.Line(trailGeo, new THREE.LineBasicMaterial({color:COLOR_WHITE}));
+const trailLine = new THREE.Line(trailGeo, new THREE.LineBasicMaterial({color:SCENE_LINE}));
+trailLine.frustumCulled=false; // its buffer fills as it flies; skip the stale bounding sphere
 scene.add(trailLine);
 let trailCount=0;
 
-const sat = new THREE.Mesh(new THREE.SphereGeometry(0.09,12,12), new THREE.MeshBasicMaterial({color:COLOR_WHITE}));
+const sat = new THREE.Mesh(new THREE.SphereGeometry(0.09,12,12), new THREE.MeshBasicMaterial({color:SCENE_LINE}));
 scene.add(sat);
-const satRing = new THREE.Mesh(new THREE.RingGeometry(0.15,0.17,24), new THREE.MeshBasicMaterial({color:COLOR_WHITE, side:THREE.DoubleSide, transparent:true, opacity:0.7}));
+const satRing = new THREE.Mesh(new THREE.RingGeometry(0.15,0.17,24), new THREE.MeshBasicMaterial({color:SCENE_LINE, side:THREE.DoubleSide, transparent:true, opacity:0.7}));
 scene.add(satRing);
 
-const velArrow = new THREE.ArrowHelper(new THREE.Vector3(1,0,0), new THREE.Vector3(), 1, COLOR_ACCENT);
+const velArrow = new THREE.ArrowHelper(new THREE.Vector3(1,0,0), new THREE.Vector3(), 1, SCENE_ACCENT);
 scene.add(velArrow);
 
 /* ---------- state ---------- */
@@ -300,11 +338,11 @@ function fmtTime(s){
 function updateTelemetry(elements, curPos, curSpeed){
   const badge = el('orbitType');
   if(!elements){
-    badge.textContent='Vertical drop'; badge.className='type-crash';
+    badge.textContent='Vertical drop'; badge.className='badge type-crash';
     el('teleApo').textContent='—'; el('telePeri').textContent='—';
     el('teleEcc').textContent='—'; el('teleSma').textContent='—'; el('telePeriod').textContent='—';
   } else {
-    badge.textContent=elements.type; badge.className=elements.typeClass;
+    badge.textContent=elements.type; badge.className='badge '+elements.typeClass;
     el('teleApo').textContent = elements.rApo ? fmt(elements.rApo-RE,0)+' km' : '— (open)';
     el('telePeri').textContent = fmt(elements.rPeri-RE,0)+' km';
     el('teleEcc').textContent = fmt(elements.e,3);
@@ -321,13 +359,13 @@ function updateTelemetry(elements, curPos, curSpeed){
 function refreshOrbitVisual(elements){
   updateOverviewRadius(elements);
   if(!el('toggleOrbit').checked || !elements || (elements.e>=0.999 && !elements.a && elements.h<1e-3)){
-    orbitLineGeo.setFromPoints([]);
+    orbitLineGeo.setDrawRange(0,0);
     orbitLine.visible=false;
     return;
   }
   orbitLine.visible=true;
-  const pts = pathPoints(elements, 180);
-  orbitLineGeo.setFromPoints(pts);
+  const pts = pathPoints(elements, ORBIT_SEGMENTS);
+  writeLine(orbitLineGeo, pts);
   orbitLine.computeLineDistances();
 }
 
@@ -407,7 +445,7 @@ function pushTrackPoint(){
   if(trackPoints.length>MAX_TRACK) trackPoints.shift();
   gtrailPts.push(latLonToLocal(sp.lat, sp.lon, 1.965));
   if(gtrailPts.length>MAX_GTRAIL) gtrailPts.shift();
-  gtrailGeo.setFromPoints(gtrailPts);
+  writeLine(gtrailGeo, gtrailPts);
 }
 function updateGroundDot(){
   const sp = subPoint(pos);
@@ -453,7 +491,7 @@ function buildEarthTexture(){
   ctx.strokeStyle='rgba(255,255,255,0.08)'; ctx.lineWidth=1;
   for(let x=0;x<=1024;x+=1024/12){ ctx.beginPath(); ctx.moveTo(x,0); ctx.lineTo(x,512); ctx.stroke(); }
   for(let y=0;y<=512;y+=512/8){ ctx.beginPath(); ctx.moveTo(0,y); ctx.lineTo(1024,y); ctx.stroke(); }
-  return new THREE.CanvasTexture(c);
+  const tex=new THREE.CanvasTexture(c); tex.colorSpace=THREE.SRGBColorSpace; return tex;
 }
 function buildWorldMap(){
   const c=document.createElement('canvas'); c.width=720;c.height=360;
@@ -492,7 +530,7 @@ function buildMoonTexture(){
     ctx.beginPath(); ctx.arc(x,y,r,0,Math.PI*2); ctx.fillStyle='rgba(0,0,0,0.35)'; ctx.fill();
     ctx.beginPath(); ctx.arc(x-r*0.3,y-r*0.3,r*0.5,0,Math.PI*2); ctx.fillStyle='rgba(255,255,255,0.5)'; ctx.fill();
   }
-  return new THREE.CanvasTexture(c);
+  const tex=new THREE.CanvasTexture(c); tex.colorSpace=THREE.SRGBColorSpace; return tex;
 }
 const worldMap = buildWorldMap();
 function drawGroundTrack(){
@@ -525,19 +563,19 @@ function drawGroundTrack(){
     ctx.stroke();
   };
   if(trackPoints.length>1){
-    strokePath('rgba(255,255,255,0.9)', 3);
-    strokePath(COLOR_ACCENT, 1.4);
+    strokePath(SCENE_HALO, 3);
+    strokePath(SCENE_ACCENT, 1.4);
   }
   const cur = subPoint(pos);
   const [cx,cy] = toXY(cur.lon,cur.lat);
-  ctx.fillStyle=COLOR_WHITE; ctx.beginPath(); ctx.arc(cx,cy,5,0,Math.PI*2); ctx.fill();
-  ctx.fillStyle=COLOR_ACCENT; ctx.beginPath(); ctx.arc(cx,cy,2.6,0,Math.PI*2); ctx.fill();
+  ctx.fillStyle=SCENE_LINE; ctx.beginPath(); ctx.arc(cx,cy,5,0,Math.PI*2); ctx.fill();
+  ctx.fillStyle=SCENE_ACCENT; ctx.beginPath(); ctx.arc(cx,cy,2.6,0,Math.PI*2); ctx.fill();
 }
 
 function showBanner(msg){
-  const b=el('banner'); b.textContent=msg; b.style.display='block';
+  const b=el('banner'); b.textContent=msg; b.hidden=false;
   clearTimeout(showBanner._t);
-  showBanner._t=setTimeout(()=>b.style.display='none', 4200);
+  showBanner._t=setTimeout(()=>{ b.hidden=true; }, 4200);
 }
 
 /* ---------- simulation control ---------- */
@@ -548,7 +586,7 @@ function launch(){
   launchElements = computeElements(r0,v0);
   running=true; launched=true; crashed=false; elapsed=0;
   trailCount=0; trailGeo.setDrawRange(0,0); trackPoints=[];
-  gtrailPts=[]; gtrailGeo.setFromPoints([]);
+  gtrailPts=[]; gtrailGeo.setDrawRange(0,0);
   refreshOrbitVisual(launchElements);
   el('btnLaunch').textContent='⏸ Pause';
   showBanner(launchElements ? ('Launched: '+launchElements.type) : 'Launched: vertical trajectory');
@@ -561,10 +599,10 @@ function togglePause(){
 function resetSim(){
   running=false; launched=false; crashed=false; elapsed=0;
   trailCount=0; trailGeo.setDrawRange(0,0); trackPoints=[];
-  gtrailPts=[]; gtrailGeo.setFromPoints([]);
+  gtrailPts=[]; gtrailGeo.setDrawRange(0,0);
   el('btnLaunch').textContent='▶ Play';
-  sat.material.color.set(COLOR_WHITE);
-  satRing.material.color.set(COLOR_WHITE);
+  sat.material.color.set(SCENE_LINE);
+  satRing.material.color.set(SCENE_LINE);
   previewFromSliders();
 }
 
@@ -643,22 +681,32 @@ sheets.forEach(d=>d.querySelector(':scope > summary').addEventListener('click', 
   e.preventDefault(); setSheet(null);
 }));
 document.addEventListener('keydown', e=>{ if(e.key==='Escape' && app.dataset.sheet) setSheet(null); });
+// on mobile each panel takes the bottom-sheet component styles (components.css: .sheet, .sheet-head)
+const sheetPanels = [...document.querySelectorAll('.float-panel')];
+const sheetHeads = [...document.querySelectorAll('.float-panel > summary, .float-panel .section > summary')];
 function onModeChange(){
+  const mobile = isMobile();
+  sheetPanels.forEach(p=>p.classList.toggle('sheet', mobile));
+  sheetHeads.forEach(h=>h.classList.toggle('sheet-head', mobile));
   setSheet(null); // every container starts collapsed on mobile
   if(!isMobile()) desktopOpenState.forEach((open,d)=>{ d.open=open; });
   sizeAll();
 }
-if(mobileMQ.addEventListener) mobileMQ.addEventListener('change', onModeChange); else mobileMQ.addListener(onModeChange);
+mobileMQ.addEventListener('change', onModeChange);
 onModeChange();
 
 /* ---------- main loop ---------- */
-const clock = new THREE.Clock();
-function animate(){
+let lastFrame = performance.now();
+let moonTime = performance.now()*0.00006;
+function animate(now){
   requestAnimationFrame(animate);
-  const delta = Math.min(clock.getDelta(), 0.05);
-  earthGroup.rotation.y += delta*0.03;
-  const mt = performance.now()*0.00006;
-  moon.position.set(Math.cos(mt)*moonOrbitR, Math.sin(mt*0.4)*1.5, Math.sin(mt)*moonOrbitR);
+  const delta = Math.min((now - lastFrame)/1000, 0.05);
+  lastFrame = now;
+  if(!reducedMotionMQ.matches){
+    earthGroup.rotation.y += delta*0.03;
+    moonTime += delta*0.06;
+  }
+  moon.position.set(Math.cos(moonTime)*moonOrbitR, Math.sin(moonTime*0.4)*1.5, Math.sin(moonTime)*moonOrbitR);
 
   if(running && launched && !crashed){
     const timeScale = parseFloat(tsSlider.value);
@@ -675,8 +723,8 @@ function animate(){
     updateTelemetry(launchElements, pos, vel.length());
     if(crashed){
       running=false;
-      sat.material.color.set(COLOR_ACCENT);
-      satRing.material.color.set(COLOR_ACCENT);
+      sat.material.color.set(SCENE_ACCENT);
+      satRing.material.color.set(SCENE_ACCENT);
       el('btnLaunch').textContent='▶ Play';
       showBanner('💥 Impact — trajectory intersected Earth\'s surface.');
     }
@@ -692,6 +740,4 @@ function animate(){
 
 previewFromSliders();
 syncLabels();
-animate();
-
-})();
+requestAnimationFrame(animate);

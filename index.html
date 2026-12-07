@@ -3,20 +3,31 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#000000">
   <title>Orbital Trajectory Sandbox</title>
-  <meta name="description" content="Interactive orbital mechanics learning sandbox: tweak classical orbital elements and watch the trajectory propagate in 3D.">
-  <!-- Relative paths so it works on a GitHub Pages project site (/<repo>/) -->
+  <meta name="description" content="Interactive orbital mechanics sandbox: tweak six orbital elements and watch the trajectory in 3D and on a ground track.">
+  <meta name="theme-color" content="#000000">
+  <meta property="og:title" content="Orbital Trajectory Sandbox">
+  <meta property="og:description" content="Interactive orbital mechanics sandbox: tweak six orbital elements and watch the trajectory in 3D and on a ground track.">
+  <meta property="og:image" content="https://createdbyjerry.github.io/orbital-trajectory-sandbox/docs/og-image.png">
+  <meta property="og:url" content="https://createdbyjerry.github.io/orbital-trajectory-sandbox/">
+  <link rel="icon" href="assets/images/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="assets/css/tokens.css">
-  <link rel="stylesheet" href="assets/css/loader.css">
-  <link rel="stylesheet" href="assets/css/main.css">
+  <link rel="stylesheet" href="assets/css/base.css">
+  <link rel="stylesheet" href="assets/css/components.css">
+  <link rel="stylesheet" href="assets/css/app.css">
+  <script type="importmap">
+  { "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/"
+  } }
+  </script>
+  <script type="module" src="assets/js/main.js"></script>
 </head>
 <body>
-<!-- Page loader: must stay the first thing in <body>, script loads synchronously -->
-<div id="page-loader">
-  <div id="loader-percent">0%</div>
+<!-- Page loader: covers the page until the scene and textures are ready (assets/js/loader.js) -->
+<div id="page-loader" class="loader" aria-hidden="true">
+  <div id="loader-percent" class="loader-percent">0%</div>
 </div>
-<script src="assets/js/loader.js"></script>
 
 <div id="app">
   <div id="grid">
@@ -26,29 +37,29 @@
     </div>
     <div class="pane" id="paneTrack">
       <div class="pane-label">Ground Track</div>
-      <canvas id="groundTrackCanvas"></canvas>
+      <canvas id="groundTrackCanvas" aria-label="Ground track: the spacecraft's path over the Earth's surface" role="img"></canvas>
     </div>
     <div class="pane" id="paneOverview">
       <div class="pane-label">3D View</div>
       <div id="canvas-container"></div>
     </div>
   </div>
-  <div id="banner"></div>
-  <div id="hud"><span class="hud-pointer">Drag to orbit camera &middot; Scroll to zoom</span><span class="hud-touch">Drag to orbit &middot; Pinch to zoom</span></div>
+  <div id="banner" class="banner" role="status" aria-live="polite" hidden></div>
+  <div id="hud" class="hud"><span class="hud-pointer">Drag to orbit camera &middot; Scroll to zoom</span><span class="hud-touch">Drag to orbit &middot; Pinch to zoom</span></div>
 
   <div id="panelElements" class="float-panel">
    <div class="panel-scroll">
-    <h1>ORBITAL TRAJECTORY SANDBOX</h1>
+    <h1 class="panel-heading">ORBITAL TRAJECTORY SANDBOX</h1>
 
     <details class="section" id="secPresets" data-sheet="presets" open>
       <summary>Presets</summary>
       <div class="body preset-grid">
-        <button class="preset" data-p="leo">LEO Circular</button>
-        <button class="preset" data-p="gto">GTO Transfer</button>
-        <button class="preset" data-p="molniya">Molniya (HEO)</button>
-        <button class="preset" data-p="geo">GEO Circular</button>
-        <button class="preset" data-p="polar">Polar Orbit</button>
-        <button class="preset" data-p="sub">Suborbital Impact</button>
+        <button type="button" class="btn preset" data-p="leo">LEO Circular</button>
+        <button type="button" class="btn preset" data-p="gto">GTO Transfer</button>
+        <button type="button" class="btn preset" data-p="molniya">Molniya (HEO)</button>
+        <button type="button" class="btn preset" data-p="geo">GEO Circular</button>
+        <button type="button" class="btn preset" data-p="polar">Polar Orbit</button>
+        <button type="button" class="btn preset" data-p="sub">Suborbital Impact</button>
       </div>
     </details>
 
@@ -56,44 +67,44 @@
       <summary>Orbital Elements</summary>
       <div class="body">
         <div class="ctrl">
-          <label><span class="lbl">Semimajor Axis (a)<span class="info" title="Half the longest diameter of the orbit ellipse — controls overall size.">i</span></span><span class="val"><span id="aVal">15000</span> km</span></label>
+          <label for="aSlider"><span class="lbl">Semimajor Axis (a)<span class="info" title="Half the longest diameter of the orbit ellipse: controls overall size.">i</span></span><span class="val"><span id="aVal">15000</span> km</span></label>
           <input type="range" id="aSlider" min="6600" max="50000" step="10" value="15000">
           <div class="hint">Periapsis alt: <span id="periHint">—</span> km &middot; Apoapsis alt: <span id="apoHint">—</span> km</div>
         </div>
         <div class="ctrl">
-          <label><span class="lbl">Eccentricity (e)<span class="info" title="Shape of the ellipse: 0 = circle, closer to 1 = more stretched.">i</span></span><span class="val" id="eVal">0.30</span></label>
+          <label for="eSlider"><span class="lbl">Eccentricity (e)<span class="info" title="Shape of the ellipse: 0 = circle, closer to 1 = more stretched.">i</span></span><span class="val" id="eVal">0.30</span></label>
           <input type="range" id="eSlider" min="0" max="0.95" step="0.01" value="0.3">
         </div>
         <div class="ctrl">
-          <label><span class="lbl">Inclination (i)<span class="info" title="Tilt of the orbital plane relative to the equator.">i</span></span><span class="val"><span id="iVal">45</span>°</span></label>
+          <label for="iSlider"><span class="lbl">Inclination (i)<span class="info" title="Tilt of the orbital plane relative to the equator.">i</span></span><span class="val"><span id="iVal">45</span>°</span></label>
           <input type="range" id="iSlider" min="0" max="180" step="1" value="45">
         </div>
         <div class="ctrl">
-          <label><span class="lbl">RAAN (Ω)<span class="info" title="Right Ascension of the Ascending Node — swivels the orbital plane about the polar axis.">i</span></span><span class="val"><span id="omVal">0</span>°</span></label>
+          <label for="omSlider"><span class="lbl">RAAN (Ω)<span class="info" title="Right Ascension of the Ascending Node: swivels the orbital plane about the polar axis.">i</span></span><span class="val"><span id="omVal">0</span>°</span></label>
           <input type="range" id="omSlider" min="0" max="360" step="1" value="0">
         </div>
         <div class="ctrl">
-          <label><span class="lbl">Argument of Periapsis (ω)<span class="info" title="Rotates the ellipse within its own orbital plane.">i</span></span><span class="val"><span id="wVal">0</span>°</span></label>
+          <label for="wSlider"><span class="lbl">Argument of Periapsis (ω)<span class="info" title="Rotates the ellipse within its own orbital plane.">i</span></span><span class="val"><span id="wVal">0</span>°</span></label>
           <input type="range" id="wSlider" min="0" max="360" step="1" value="0">
         </div>
         <div class="ctrl">
-          <label><span class="lbl">True Anomaly (ν)<span class="info" title="Starting position of the spacecraft along the orbit, measured from periapsis.">i</span></span><span class="val"><span id="nuVal">0</span>°</span></label>
+          <label for="nuSlider"><span class="lbl">True Anomaly (ν)<span class="info" title="Starting position of the spacecraft along the orbit, measured from periapsis.">i</span></span><span class="val"><span id="nuVal">0</span>°</span></label>
           <input type="range" id="nuSlider" min="0" max="360" step="1" value="0">
         </div>
         <div class="row">
-          <button id="btnCircularize">Circularize</button>
-          <button id="btnPeriapsis">Start at Periapsis</button>
+          <button type="button" class="btn" id="btnCircularize">Circularize</button>
+          <button type="button" class="btn" id="btnPeriapsis">Start at Periapsis</button>
         </div>
       </div>
     </details>
 
     <details class="section" id="secHow" data-sheet="how">
       <summary>How This Works</summary>
-      <div class="body" id="howItWorks">
+      <div class="body section-text" id="howItWorks">
         The six sliders are the classical orbital elements: semimajor axis and eccentricity set the ellipse's size and shape, inclination and RAAN orient its plane in space, argument of periapsis rotates the ellipse within that plane, and true anomaly places the spacecraft along it. These are converted into a starting position and velocity, then propagated forward with a 4th-order Runge-Kutta integrator under a = −μr/|r|³ (μ = 398,600 km³/s²) gravity. If periapsis dips below Earth's surface, the trajectory ends in impact.
       </div>
     </details>
-    <footer>Prototype v0.2 — Orbital Trajectory Learning Sandbox · <a href="design-system/">Design system</a></footer>
+    <footer class="panel-footer">Orbital Trajectory Sandbox · <a href="design-system/">Design system</a></footer>
    </div>
   </div>
 
@@ -101,11 +112,11 @@
     <summary class="panel-title">Simulation</summary>
     <div class="panel-body">
       <div class="row">
-        <button id="btnLaunch" class="primary">▶ Play</button>
-        <button id="btnReset" class="danger">⏹ Stop</button>
+        <button type="button" id="btnLaunch" class="btn btn-primary">▶ Play</button>
+        <button type="button" id="btnReset" class="btn btn-danger">⏹ Stop</button>
       </div>
       <div class="ctrl ctrl--spaced">
-        <label><span class="lbl">Time Scale</span><span class="val"><span id="tsVal">60</span>x</span></label>
+        <label for="tsSlider"><span class="lbl">Time Scale</span><span class="val"><span id="tsVal">60</span>x</span></label>
         <input type="range" id="tsSlider" min="1" max="2000" step="1" value="60">
       </div>
       <div class="toggles">
@@ -119,7 +130,7 @@
   <details id="panelTelemetry" class="float-panel" data-sheet="telemetry" open>
     <summary class="panel-title">Telemetry</summary>
     <div class="panel-body">
-      <div class="tele-row"><span>Orbit type</span><span id="orbitType" class="type-none">—</span></div>
+      <div class="tele-row"><span>Orbit type</span><span id="orbitType" class="badge type-none">—</span></div>
       <div class="tele-row"><span>Altitude</span><span id="teleAlt">400.0 km</span></div>
       <div class="tele-row"><span>Speed</span><span id="teleSpd">7.67 km/s</span></div>
       <div class="tele-row"><span>Apoapsis alt.</span><span id="teleApo">—</span></div>
@@ -130,6 +141,7 @@
       <div class="tele-row"><span>Mission elapsed</span><span id="teleElapsed">0s</span></div>
     </div>
   </details>
+
   <!-- Mobile icon dock: hidden on desktop. Each button expands one section into a bottom sheet. -->
   <nav id="dock" aria-label="Controls">
     <button type="button" class="dock-btn" data-sheet-target="presets" aria-controls="secPresets" aria-expanded="false">
@@ -154,8 +166,5 @@
     </button>
   </nav>
 </div>
-
-<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
-<script src="assets/js/main.js"></script>
 </body>
 </html>

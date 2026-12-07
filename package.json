@@ -1,16 +1,18 @@
 {
   "name": "orbital-trajectory-sandbox",
-  "version": "0.2.0",
+  "version": "1.0.0",
   "private": true,
-  "description": "Interactive orbital mechanics learning sandbox and its design system.",
+  "description": "Interactive orbital mechanics sandbox: tweak six orbital elements and watch the trajectory in 3D and on a ground track.",
   "type": "module",
+  "license": "MIT",
+  "author": "Jerry Borunda (https://www.createdbyjerry.com)",
+  "repository": "github:createdbyjerry/orbital-trajectory-sandbox",
+  "homepage": "https://createdbyjerry.github.io/orbital-trajectory-sandbox/",
+  "engines": { "node": ">=22" },
   "scripts": {
+    "start": "npx --yes http-server . -p 8080 -c-1",
     "tokens:build": "node scripts/build-tokens.mjs",
     "tokens:check": "node scripts/build-tokens.mjs --check",
-    "tokens:watch": "node --watch-path=tokens scripts/build-tokens.mjs",
-    "start": "npx --yes serve ."
-  },
-  "engines": {
-    "node": ">=18.11"
+    "tokens:watch": "node scripts/build-tokens.mjs --watch"
   }
 }
